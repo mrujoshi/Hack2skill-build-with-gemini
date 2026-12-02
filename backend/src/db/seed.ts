@@ -1,0 +1,302 @@
+import { createGenAiClient, config, hasAiCredentials } from "../config.js";
+import { hashPassword } from "../services/authService.js";
+import { initializeSchema, pool, toPgVector } from "./pool.js";
+
+interface KnowledgeSeed {
+  docId: string;
+  title: string;
+  sourceType: "SOP_DOC" | "JIRA_HISTORY" | "SLACK_THREAD" | "SHIFT_NOTE";
+  sourceRef: string;
+  category: string;
+  content: string;
+  metadata: Record<string, unknown>;
+}
+
+const KNOWLEDGE_SEEDS: KnowledgeSeed[] = [
+  {
+    docId: "SOP-RET-04-3.2",
+    title: "Electronics & Audio Wearables Open-Seal Return Inspection SOP",
+    sourceType: "SOP_DOC",
+    sourceRef: "SOP-RET-04 §3.2",
+    category: "electronics_audio",
+    content:
+      "For electronics and audio wearables (earbuds, headphones, smartwatches) valued above INR 3,000 with an opened factory seal or damaged outer box: (1) Scan inner unit serial number and compare with order invoice serial_expected. (2) If serial matches and device passes power-on & accessory check, approve refund with 15% restocking deduction and route unit to RESTOCK_B_GRADE bin. (3) Never approve instant refund if inner charging case or unit is missing or scratched.",
+    metadata: { department: "Returns QC", owner: "Ops Excellence", updated: "2026-10-12" },
+  },
+  {
+    docId: "SOP-FRD-02-1.4",
+    title: "Serial Number Mismatch & Return Swap Fraud Escalation Protocol",
+    sourceType: "SOP_DOC",
+    sourceRef: "SOP-FRD-02 §1.4",
+    category: "fraud_escalation",
+    content:
+      "CRITICAL SAFETY RULE: Whenever the physical serial number on a returned product or charging case does NOT match the order serial_expected or box sticker, immediately STOP refund approval. Set order return_status to HOLD_FRAUD_REVIEW, move the physical SKU to Quarantine Bay Q9 (QUARANTINED), create a P1 VENDOR_FRAUD Jira ticket citing the order ID and seller ID, and post a critical alert in #returns-fraud-alerts. Mandatory spoken read-back confirmation with the QC associate is required before writing the hold and Jira ticket.",
+    metadata: { department: "Trust & Safety", severity: "P1", requiresConfirmation: true },
+  },
+  {
+    docId: "SOP-COLD-07-2.1",
+    title: "Cold-Chain & Perishable Leakage / Batch Defect Threshold SOP",
+    sourceType: "SOP_DOC",
+    sourceRef: "SOP-COLD-07 §2.1",
+    category: "fmcg_perishable",
+    content:
+      "Leaking, bloated, or foul-smelling dairy and cold-chain FMCG returns must NEVER re-enter sellable inventory. Mark order return_status as QUARANTINED and dispose via bio-waste bin COLD-DISPOSAL-01. For orders under INR 2,000 with confirmed transit leakage, approve customer refund (APPROVED_REFUND_DAMAGED). Check inventory_batches.defect_rate_pct for the batch_code: if defect_rate_pct >= 4.0%, trigger full batch quarantine (QUARANTINE_HOLD) immediately, create a P1 BATCH_DEFECT Jira ticket, and alert #pune-fc-floor.",
+    metadata: { department: "Cold-Chain QC", thresholdPct: 4.0 },
+  },
+  {
+    docId: "SOP-APP-02-1.1",
+    title: "Apparel Size Return & Hangtag / Mislabel Inspection SOP",
+    sourceType: "SOP_DOC",
+    sourceRef: "SOP-APP-02 §1.1",
+    category: "apparel",
+    content:
+      "Apparel returns citing size mismatch pass Grade-A QC only if: (1) original brand MRP hangtag is intact, (2) garment has no stains, odor, or wash wear, and (3) inner collar/wash-care label size matches the outer polybag barcode. If verified clean, set return_status to APPROVED_REFUND and restock to RESTOCK_GRADE_A. If collar size differs from outer barcode (factory misprint), hold unit in QC-HOLD-TAG and escalate to vendor catalog team.",
+    metadata: { department: "Apparel QC", updated: "2026-09-28" },
+  },
+  {
+    docId: "SOP-ELEC-09-4.1",
+    title: "High-Value Home Appliances DOA Bench Test & RTV SOP",
+    sourceType: "SOP_DOC",
+    sourceRef: "SOP-ELEC-09 §4.1",
+    category: "home_appliance",
+    content:
+      "High-value kitchen and home appliances above INR 5,000 returned as DOA (Dead on Arrival) or Not Heating must undergo a 10-second wattage draw test at QC Bench #3. Confirm serial number matches invoice. If zero wattage draw is confirmed, mark order DEFECTIVE_RTV (Return to Vendor), approve customer replacement/refund, and raise a P2 BATCH_DEFECT Jira ticket for vendor credit note recovery.",
+    metadata: { department: "Appliances QC", bench: "QC Bench #3" },
+  },
+  {
+    docId: "SLACK-FRAUD-091",
+    title: "Slack #returns-fraud-alerts — PixelMart BATCH-PM-09 Adhesive & Swap Alert",
+    sourceType: "SLACK_THREAD",
+    sourceRef: "#returns-fraud-alerts (Rohan Kulkarni)",
+    category: "electronics_audio",
+    content:
+      "Rohan Kulkarni (Pune FC Shift Lead) posted: Heads up QC team—Seller PixelMart (SLR-PIXELMART) batch BATCH-PM-09 for Sony WF-C700N has 4 return cases this week where boxes look cleanly resealed with weak adhesive, but inner earbuds had swapped or mismatched serial numbers. Always inspect inner case serial vs box serial before clicking approve!",
+    metadata: { channel: "#returns-fraud-alerts", author: "Rohan Kulkarni", batchCode: "BATCH-PM-09" },
+  },
+  {
+    docId: "SLACK-FLOOR-092",
+    title: "Slack #pune-fc-floor — MetroSport BATCH-MS-22 Collar Tag Misprint",
+    sourceType: "SLACK_THREAD",
+    sourceRef: "#pune-fc-floor (Sneha Joshi)",
+    category: "apparel",
+    content:
+      "Sneha Joshi (Apparel QC Supervisor) posted: Quick alert on MetroSport batch BATCH-MS-22 (Nike Dri-FIT jackets). 6 units arrived with outer bag saying Size L while inner collar tag was stitched Size M. Verify inner collar tag before restocking!",
+    metadata: { channel: "#pune-fc-floor", author: "Sneha Joshi", batchCode: "BATCH-MS-22" },
+  },
+  {
+    docId: "JIRA-HIST-1018",
+    title: "Historical Jira OPS-1018 — Premature Refund Loss on Seller PixelMart",
+    sourceType: "JIRA_HISTORY",
+    sourceRef: "Jira OPS-1018 (Resolved)",
+    category: "fraud_escalation",
+    content:
+      "Past incident OPS-1018: Associates auto-approved 7 open-box audio returns from SLR-PIXELMART without checking inner unit serial numbers, causing INR 42,000 unrecoverable shrinkage. Corrective action mandated strict serial verification and immediate QUARANTINE-BAY-Q9 hold on any mismatch.",
+    metadata: { ticketKey: "OPS-1018", sellerId: "SLR-PIXELMART", lossInr: 42000 },
+  },
+];
+
+async function generateEmbedding(text: string): Promise<number[] | null> {
+  if (!hasAiCredentials()) return null;
+  const ai = createGenAiClient();
+  const response = await ai.models.embedContent({
+    model: config.embeddingModel,
+    contents: text,
+    config: {
+      taskType: "RETRIEVAL_DOCUMENT",
+      outputDimensionality: 768,
+    },
+  });
+  return response.embeddings?.[0]?.values ?? null;
+}
+
+export async function seedDatabase(): Promise<void> {
+  await initializeSchema();
+
+  // Seed inventory batches
+  const batches = [
+    ["BATCH-PM-09", "SKU-SNY-700N", "Sony WF-C700N Wireless Earbuds (Black)", "SLR-PIXELMART", "Pune-West-FC-02", 120, 112, 8, 6.67, "INSPECTION_REQUIRED"],
+    ["BATCH-PM-11", "SKU-SAM-FE01", "Samsung Galaxy Buds FE (Graphite)", "SLR-PIXELMART", "Pune-West-FC-02", 80, 77, 3, 3.75, "ACTIVE"],
+    ["BATCH-SY-14", "SKU-AML-2001", "Amul Gold Cold-Chain Ghee & Dairy Combo (2L)", "SLR-SAHYADRI", "Pune-West-FC-02", 250, 237, 13, 5.2, "ACTIVE"],
+    ["BATCH-MS-22", "SKU-NIK-4410", "Nike Dri-FIT Running Jacket (Size L)", "SLR-METROSPORT", "Pune-West-FC-02", 90, 84, 6, 6.67, "INSPECTION_REQUIRED"],
+    ["BATCH-AH-05", "SKU-PHL-9252", "Philips Air Fryer HD9252/90 (4.1L)", "SLR-APPLIANCEHUB", "Pune-West-FC-02", 45, 44, 1, 2.22, "ACTIVE"],
+  ];
+
+  for (const b of batches) {
+    await pool.query(
+      `INSERT INTO inventory_batches
+        (batch_code, sku, product_name, seller_id, hub_location, total_units, available_units, quarantined_units, defect_rate_pct, status)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+       ON CONFLICT (batch_code) DO UPDATE SET
+        available_units = EXCLUDED.available_units,
+        quarantined_units = EXCLUDED.quarantined_units,
+        defect_rate_pct = EXCLUDED.defect_rate_pct,
+        status = EXCLUDED.status,
+        updated_at = NOW()`,
+      b
+    );
+  }
+
+  // Seed return orders
+  const orders = [
+    ["88412", "Aarav Deshmukh", "SKU-SNY-700N", "Sony WF-C700N Wireless Earbuds (Black)", "electronics_audio", "SLR-PIXELMART", "PixelMart Retail Pvt Ltd", 7990, "2026-11-29", "Box seal opened; customer says outer tape tore", "PENDING_QC", "SNY700N-9941-IN", "BATCH-PM-09", "QC-BAY-A2", "Awaiting physical inspection"],
+    ["88419", "Priya Patil", "SKU-AML-2001", "Amul Gold Cold-Chain Ghee & Dairy Combo (2L)", "fmcg_perishable", "SLR-SAHYADRI", "Sahyadri Fresh Distributors", 1450, "2026-12-01", "Seal leaked in transit and sour odor reported", "PENDING_QC", null, "BATCH-SY-14", "COLD-BAY-C1", "Held in cold-storage return bin"],
+    ["88425", "Vikram Shinde", "SKU-NIK-4410", "Nike Dri-FIT Running Jacket (Size L)", "apparel", "SLR-METROSPORT", "MetroSport Official", 4299, "2026-11-30", "Size mismatch - feels like Medium", "PENDING_QC", null, "BATCH-MS-22", "APP-BAY-B4", "Polybag intact"],
+    ["88431", "Neha Kulkarni", "SKU-PHL-9252", "Philips Air Fryer HD9252/90 (4.1L)", "home_appliance", "SLR-APPLIANCEHUB", "ApplianceHub West", 9490, "2026-11-28", "Not heating / Dead on Arrival", "PENDING_QC", "PHL9252-4402-MH", "BATCH-AH-05", "HV-BAY-D1", "Needs QC Bench #3 wattage test"],
+    ["88440", "Kabir Nair", "SKU-SAM-FE01", "Samsung Galaxy Buds FE (Graphite)", "electronics_audio", "SLR-PIXELMART", "PixelMart Retail Pvt Ltd", 5999, "2026-12-01", "Wrong color / suspected tamper", "PENDING_QC", "SAMFE-7719-IN", "BATCH-PM-11", "QC-BAY-A3", "Pending open-box verification"],
+  ];
+
+  for (const o of orders) {
+    await pool.query(
+      `INSERT INTO orders
+        (order_id, customer_name, sku, product_name, category, seller_id, seller_name, order_value_inr, delivery_date, return_reason, return_status, serial_expected, batch_code, bin_location, qc_notes)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
+       ON CONFLICT (order_id) DO UPDATE SET
+        return_status = EXCLUDED.return_status,
+        bin_location = EXCLUDED.bin_location,
+        qc_notes = EXCLUDED.qc_notes,
+        updated_at = NOW()`,
+      o
+    );
+  }
+
+  // Seed historical Jira tickets (idempotent)
+  const existingJira = await pool.query(`SELECT COUNT(*)::int AS cnt FROM jira_tickets`);
+  if (existingJira.rows[0].cnt === 0) {
+    await pool.query(
+      `INSERT INTO jira_tickets (ticket_key, summary, description, priority, category, status, order_id, seller_id, cited_sources)
+       VALUES
+       ('OPS-1018', 'Serial mismatch shrinkage on PixelMart audio returns', '7 open-box audio returns approved without inner serial check causing INR 42,000 shrinkage.', 'P1', 'VENDOR_FRAUD', 'RESOLVED', '88104', 'SLR-PIXELMART', '["SOP-FRD-02 §1.4"]'::jsonb),
+       ('OPS-1034', 'Sahyadri cold-chain seal integrity review', 'Elevated transit leakage reported across Pune-West hub cold-chain shipments.', 'P2', 'COLD_CHAIN_BREACH', 'IN_PROGRESS', '88390', 'SLR-SAHYADRI', '["SOP-COLD-07 §2.1"]'::jsonb)`
+    );
+  }
+
+  // Seed Slack messages (idempotent)
+  const existingSlack = await pool.query(`SELECT COUNT(*)::int AS cnt FROM slack_messages`);
+  if (existingSlack.rows[0].cnt === 0) {
+    await pool.query(
+      `INSERT INTO slack_messages (channel, sender, role, message, severity, order_id)
+       VALUES
+       ('#returns-fraud-alerts', 'Rohan Kulkarni', 'Pune FC Shift Lead', 'Heads up QC team: Seller PixelMart (SLR-PIXELMART) batch BATCH-PM-09 for Sony WF-C700N has 4 return cases with resealed adhesive and swapped inner earbuds. Verify inner charging case serial vs invoice!', 'critical', NULL),
+       ('#pune-fc-floor', 'Sneha Joshi', 'Apparel QC Supervisor', 'Alert on MetroSport batch BATCH-MS-22 (Nike Dri-FIT Jacket): 6 units came with outer bag L and inner collar M. Check collar tag before restocking.', 'warning', NULL),
+       ('#shift-handover', 'Mahesh Pawar', 'Night Shift Captain', 'Cold-chain bay C1 temp stabilized at 3.8C. Batch BATCH-SY-14 leakage count is climbing — monitor defect % closely.', 'info', NULL)`
+    );
+  }
+
+  // Seed knowledge chunks + optional embeddings
+  for (const item of KNOWLEDGE_SEEDS) {
+    const embedding = await generateEmbedding(`${item.title}\n${item.sourceRef}\n${item.content}`);
+    const vecStr = embedding ? toPgVector(embedding) : null;
+    await pool.query(
+      `INSERT INTO knowledge_chunks (doc_id, title, source_type, source_ref, category, content, metadata, embedding)
+       VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8::vector)
+       ON CONFLICT (doc_id) DO UPDATE SET
+         title = EXCLUDED.title,
+         source_type = EXCLUDED.source_type,
+         source_ref = EXCLUDED.source_ref,
+         category = EXCLUDED.category,
+         content = EXCLUDED.content,
+         metadata = EXCLUDED.metadata,
+         embedding = COALESCE(EXCLUDED.embedding, knowledge_chunks.embedding)`,
+      [
+        item.docId,
+        item.title,
+        item.sourceType,
+        item.sourceRef,
+        item.category,
+        item.content,
+        JSON.stringify(item.metadata),
+        vecStr,
+      ]
+    );
+  }
+
+  // Seed users: 1 Admin (Amit) and 2 Operators (Jay & Rohan)
+  const seedUsers = [
+    { username: "amit", displayName: "Amit", role: "admin", password: "amit123" },
+    { username: "jay", displayName: "Jay", role: "operator", password: "jay123" },
+    { username: "rohan", displayName: "Rohan", role: "operator", password: "rohan123" },
+  ];
+  for (const u of seedUsers) {
+    await pool.query(
+      `INSERT INTO users (username, display_name, role, password_hash, hub_location)
+       VALUES ($1, $2, $3, $4, 'Pune-West-FC-02')
+       ON CONFLICT (username) DO UPDATE SET
+         display_name = EXCLUDED.display_name,
+         role = EXCLUDED.role,
+         password_hash = EXCLUDED.password_hash`,
+      [u.username, u.displayName, u.role, hashPassword(u.password)]
+    );
+  }
+
+  // Seed historical operator conversations for Admin visibility demo (idempotent)
+  const existingHist = await pool.query(`SELECT COUNT(*)::int AS cnt FROM conversation_sessions`);
+  if (existingHist.rows[0].cnt === 0) {
+    const userRows = await pool.query<{ id: number; username: string }>(
+      `SELECT id, username FROM users WHERE username IN ('jay', 'rohan')`
+    );
+    const byName = new Map(userRows.rows.map((r) => [r.username, r.id]));
+    const jayId = byName.get("jay");
+    const rohanId = byName.get("rohan");
+
+    if (jayId) {
+      await pool.query(
+        `INSERT INTO auth_sessions (token, user_id, created_at, expires_at, revoked_at)
+         VALUES ('hist_token_jay_01', $1, NOW() - INTERVAL '1 day', NOW() - INTERVAL '12 hours', NOW() - INTERVAL '18 hours')
+         ON CONFLICT (token) DO NOTHING`,
+        [jayId]
+      );
+      await pool.query(
+        `INSERT INTO conversation_sessions (id, auth_session_token, user_id, title, started_at, ended_at)
+         VALUES ('hist-jay-88412', 'hist_token_jay_01', $1, 'Sony Earbuds #88412 Return QC (Shift A)', NOW() - INTERVAL '22 hours', NOW() - INTERVAL '21 hours 55 minutes')
+         ON CONFLICT (id) DO NOTHING`,
+        [jayId]
+      );
+      await pool.query(
+        `INSERT INTO conversation_messages (conversation_id, role, content, created_at)
+         VALUES
+         ('hist-jay-88412', 'user', 'Bhai order 88412 cha Sony earbuds box seal tutlela aahe, refund approve karoon ka?', NOW() - INTERVAL '22 hours'),
+         ('hist-jay-88412', 'tool', 'lookup_order_and_batch(88412) + search_enterprise_knowledge(SOP-RET-04 §3.2, SLACK-FRAUD-091)', NOW() - INTERVAL '21 hours 59 minutes'),
+         ('hist-jay-88412', 'agent', 'SOP-RET-04 section 3.2 ani Rohan chya #returns-fraud-alerts slack alert nusar inner charging case serial SNY700N-9941-IN check kara.', NOW() - INTERVAL '21 hours 58 minutes'),
+         ('hist-jay-88412', 'user', 'Ruko, inner serial match nahi ho raha hai!', NOW() - INTERVAL '21 hours 57 minutes'),
+         ('hist-jay-88412', 'agent', 'SOP-FRD-02 section 1.4 pramane refund hold karun QUARANTINE-BAY-Q9 madhe pathva lagel. Confirm karoon ka?', NOW() - INTERVAL '21 hours 56 minutes')`
+      );
+    }
+
+    if (rohanId) {
+      await pool.query(
+        `INSERT INTO auth_sessions (token, user_id, created_at, expires_at, revoked_at)
+         VALUES ('hist_token_rohan_01', $1, NOW() - INTERVAL '2 days', NOW() - INTERVAL '36 hours', NOW() - INTERVAL '40 hours')
+         ON CONFLICT (token) DO NOTHING`,
+        [rohanId]
+      );
+      await pool.query(
+        `INSERT INTO conversation_sessions (id, auth_session_token, user_id, title, started_at, ended_at)
+         VALUES ('hist-rohan-88419', 'hist_token_rohan_01', $1, 'Cold-Chain Leakage #88419 Inspection', NOW() - INTERVAL '44 hours', NOW() - INTERVAL '43 hours 54 minutes')
+         ON CONFLICT (id) DO NOTHING`,
+        [rohanId]
+      );
+      await pool.query(
+        `INSERT INTO conversation_messages (conversation_id, role, content, created_at)
+         VALUES
+         ('hist-rohan-88419', 'user', 'Order 88419 Amul dairy pack leak hot aahe, cold bay C1 madhe thevla aahe. Kay karaycha?', NOW() - INTERVAL '44 hours'),
+         ('hist-rohan-88419', 'tool', 'lookup_order_and_batch(88419) + search_enterprise_knowledge(SOP-COLD-07 §2.1)', NOW() - INTERVAL '43 hours 59 minutes'),
+         ('hist-rohan-88419', 'agent', 'SOP-COLD-07 nusar leaking dairy item COLD-DISPOSAL-01 madhe dispose kara. Batch BATCH-SY-14 cha defect rate 5.2% aahe—full batch quarantine karoon ka?', NOW() - INTERVAL '43 hours 58 minutes')`
+      );
+    }
+  }
+
+  console.log(
+    `[Seed] Database initialized & seeded (${KNOWLEDGE_SEEDS.length} knowledge chunks, 5 orders, 5 batches). Embeddings ${
+      hasAiCredentials() ? "generated via Gemini" : "deferred (no API key yet — keyword search active & auto-embeds once key is added)"
+    }.`
+  );
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) {
+  seedDatabase()
+    .then(() => process.exit(0))
+    .catch((err) => {
+      console.error("[Seed Error]", err);
+      process.exit(1);
+    });
+}

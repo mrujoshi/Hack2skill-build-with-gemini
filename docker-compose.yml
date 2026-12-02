@@ -1,0 +1,21 @@
+services:
+  postgres:
+    image: pgvector/pgvector:0.8.7-pg18-trixie
+    container_name: opsvoice-pgvector
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: opsvoice
+      POSTGRES_PASSWORD: opsvoice_dev_password
+      POSTGRES_DB: opsvoice_db
+    ports:
+      - "5433:5432"
+    volumes:
+      - opsvoice_pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U opsvoice -d opsvoice_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  opsvoice_pgdata:
