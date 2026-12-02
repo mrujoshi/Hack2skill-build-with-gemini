@@ -1,5 +1,7 @@
 import { Router, type NextFunction, type Request, type Response } from "express";
+import swaggerUi from "swagger-ui-express";
 import { config, hasAiCredentials } from "../config.js";
+import { openApiSpec } from "../docs/openapi.js";
 import { seedDatabase } from "../db/seed.js";
 import { getTelemetrySummary } from "../services/auditService.js";
 import {
@@ -21,6 +23,7 @@ import {
 import { listSlackMessages } from "../services/slackService.js";
 import { listJiraTickets } from "../services/ticketService.js";
 import { getWmsSnapshot } from "../services/wmsService.js";
+import { listDeliveriesSnapshot } from "../services/deliveryService.js";
 
 interface AuthedRequest extends Request {
   auth?: AuthSessionContext;
@@ -45,6 +48,22 @@ async function requireAuth(
 }
 
 export const apiRouter = Router();
+
+apiRouter.get("/openapi.json", (_req, res) => {
+  res.json(openApiSpec);
+});
+
+apiRouter.use(
+  "/docs",
+  swaggerUi.serve,
+  swaggerUi.setup(openApiSpec, {
+    customSiteTitle: "OpsVoice Copilot · Swagger API Docs",
+    swaggerOptions: {
+      withCredentials: true,
+      persistAuthorization: true,
+    },
+  })
+);
 
 apiRouter.get("/health", (_req, res) => {
   res.json({
@@ -115,8 +134,9 @@ apiRouter.get("/auth/me", async (req, res, next) => {
 
 apiRouter.get("/dashboard", requireAuth, async (_req, res, next) => {
   try {
-    const [wms, tickets, slack, knowledge, telemetry] = await Promise.all([
+    const [wms, deliveries, tickets, slack, knowledge, telemetry] = await Promise.all([
       getWmsSnapshot(),
+      listDeliveriesSnapshot(),
       listJiraTickets(),
       listSlackMessages(),
       listKnowledgeChunks(),
@@ -124,6 +144,7 @@ apiRouter.get("/dashboard", requireAuth, async (_req, res, next) => {
     ]);
     res.json({
       wms,
+      deliveries,
       tickets,
       slack,
       knowledge,
@@ -214,7 +235,7 @@ apiRouter.post("/knowledge/notes", requireAuth, async (req, res, next) => {
 
 apiRouter.post("/demo/reset", requireAuth, async (_req, res, next) => {
   try {
-    await seedDatabase();
+    await seedDatabase({ cleanReset: true });
     res.json({ ok: true, message: "Demo warehouse state reset to initial baseline." });
   } catch (err) {
     next(err);

@@ -140,3 +140,21 @@ CREATE TABLE IF NOT EXISTS conversation_messages (
 
 CREATE INDEX IF NOT EXISTS idx_conv_sessions_user ON conversation_sessions(user_id, started_at DESC);
 CREATE INDEX IF NOT EXISTS idx_conv_messages_conv ON conversation_messages(conversation_id, id ASC);
+
+CREATE TABLE IF NOT EXISTS last_mile_deliveries (
+  tracking_id TEXT PRIMARY KEY,
+  order_id TEXT NOT NULL,
+  rider_name TEXT NOT NULL,
+  route_zone TEXT NOT NULL,
+  customer_name TEXT NOT NULL,
+  product_name TEXT NOT NULL,
+  category TEXT NOT NULL,
+  payment_mode TEXT NOT NULL,
+  amount_inr INTEGER NOT NULL,
+  exception_type TEXT NOT NULL,
+  delivery_status TEXT NOT NULL DEFAULT 'OUT_FOR_DELIVERY',
+  open_box_otp TEXT,
+  upi_payment_link TEXT,
+  rider_notes TEXT DEFAULT '',
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);

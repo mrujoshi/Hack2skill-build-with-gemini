@@ -1,5 +1,7 @@
 import { useId, useState, type FormEvent } from "react";
 import {
+  ChevronDown,
+  ChevronRight,
   Mic,
   MicOff,
   PhoneOff,
@@ -62,8 +64,10 @@ export function VoiceCopilotPanel({
   onSendText,
 }: VoiceCopilotPanelProps) {
   const [textInput, setTextInput] = useState("");
+  const [transcriptOpen, setTranscriptOpen] = useState(true);
   const noiseId = useId();
   const promptInputId = useId();
+  const transcriptRegionId = useId();
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -227,11 +231,24 @@ export function VoiceCopilotPanel({
         </div>
       </div>
 
-      {/* Live Dialogue Transcript */}
+      {/* Collapsible Live Dialogue Transcript */}
       <div className="mt-3 flex min-h-0 flex-1 flex-col">
-        <div className="mb-1.5 flex items-center justify-between">
-          <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-            Live Tri-Lingual Transcript
+        <div className="mb-1.5 flex items-center justify-between gap-2">
+          <h3 className="m-0 flex-1">
+            <button
+              type="button"
+              aria-expanded={transcriptOpen}
+              aria-controls={transcriptRegionId}
+              onClick={() => setTranscriptOpen((prev) => !prev)}
+              className="inline-flex min-h-8 items-center gap-1.5 rounded-lg px-1.5 py-1 text-xs font-bold uppercase tracking-wider text-slate-500 transition hover:bg-slate-200/60 dark:text-slate-400 dark:hover:bg-slate-800"
+            >
+              {transcriptOpen ? (
+                <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+              ) : (
+                <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+              <span>Live Tri-Lingual Transcript</span>
+            </button>
           </h3>
           <span className="text-[11px] text-slate-500 dark:text-slate-400">
             {transcript.length} messages
@@ -239,6 +256,8 @@ export function VoiceCopilotPanel({
         </div>
 
         <div
+          id={transcriptRegionId}
+          hidden={!transcriptOpen}
           aria-live="polite"
           className="scroller surface-elevated min-h-[240px] flex-1 space-y-2.5 overflow-y-auto rounded-xl p-3"
         >

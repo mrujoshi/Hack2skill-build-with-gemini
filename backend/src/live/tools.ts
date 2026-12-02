@@ -5,6 +5,10 @@ import {
   type KnowledgeResult,
 } from "../services/knowledgeService.js";
 import { lookupOrderAndBatch, updateOrderQcStatus } from "../services/wmsService.js";
+import {
+  lookupDelivery,
+  resolveDeliveryException,
+} from "../services/deliveryService.js";
 import { createJiraTicket } from "../services/ticketService.js";
 import { postSlackAlert } from "../services/slackService.js";
 import { recordAuditEvent } from "../services/auditService.js";
@@ -141,6 +145,49 @@ export const liveToolDeclarations: FunctionDeclaration[] = [
       required: ["title", "observation", "category"],
     },
   },
+  {
+    name: "lookup_delivery_exception",
+    description:
+      "Look up live last-mile delivery status, open-box OTP requirement, COD/prepaid mode, rider name, route zone, and doorstep exception details by tracking ID (e.g. DLV-4091), order ID (e.g. 88501), or rider name.",
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        identifier: {
+          type: Type.STRING,
+          description: "Tracking ID (like DLV-4091), order ID (like 88501), or rider name.",
+        },
+      },
+      required: ["identifier"],
+    },
+  },
+  {
+    name: "resolve_delivery_exception",
+    description:
+      "Update a last-mile delivery status (e.g. UPI_LINK_SENT, REVERSE_PICKUP_SCHEDULED, EXCEPTION_HOLD, RESCHEDULED, DELIVERED_VERIFIED) and optionally generate/resend an official UPI payment link. ONLY call after spoken confirmation from the user.",
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        tracking_id: {
+          type: Type.STRING,
+          description: "Tracking ID (e.g. DLV-4091) or order ID.",
+        },
+        delivery_status: {
+          type: Type.STRING,
+          description:
+            "New status: UPI_LINK_SENT, REVERSE_PICKUP_SCHEDULED, EXCEPTION_HOLD, RESCHEDULED, or DELIVERED_VERIFIED.",
+        },
+        rider_notes: {
+          type: Type.STRING,
+          description: "Concise English resolution summary for dispatch logs.",
+        },
+        resend_upi_link: {
+          type: Type.BOOLEAN,
+          description: "Set true when triggering official OpsVoice UPI payment link resend for COD disputes.",
+        },
+      },
+      required: ["tracking_id", "delivery_status", "rider_notes"],
+    },
+  },
 ];
 
 export interface ToolExecutionOutcome {
@@ -163,6 +210,30 @@ export async function executeLiveTool(
       const identifier = String(args.identifier || "");
       const data = await lookupOrderAndBatch(identifier);
       outcome = { result: data, mutatedSystems: false };
+      break;
+    }
+
+    case "lookup_delivery_exception": {
+      const identifier = String(args.identifier || "");
+      const data = await lookupDelivery(identifier);
+      outcome = { result: data, mutatedSystems: false };
+      break;
+    }
+
+    case "resolve_delivery_exception": {
+      const resolved = await resolveDeliveryException({
+        trackingId: String(args.tracking_id),
+        deliveryStatus: String(args.delivery_status),
+        riderNotes: String(args.rider_notes),
+        resendUpiLink: Boolean(args.resend_upi_link),
+      });
+      outcome = {
+        result: resolved,
+        mutatedSystems: true,
+        actionSummary: resolved.generatedPaymentLink
+          ? `Dispatch updated ${resolved.delivery.tracking_id} -> ${args.delivery_status} (UPI link sent)`
+          : `Dispatch updated ${resolved.delivery.tracking_id} -> ${args.delivery_status}`,
+      };
       break;
     }
 

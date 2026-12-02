@@ -93,6 +93,56 @@ const KNOWLEDGE_SEEDS: KnowledgeSeed[] = [
       "Past incident OPS-1018: Associates auto-approved 7 open-box audio returns from SLR-PIXELMART without checking inner unit serial numbers, causing INR 42,000 unrecoverable shrinkage. Corrective action mandated strict serial verification and immediate QUARANTINE-BAY-Q9 hold on any mismatch.",
     metadata: { ticketKey: "OPS-1018", sellerId: "SLR-PIXELMART", lossInr: 42000 },
   },
+  {
+    docId: "SOP-LMD-03-1.2",
+    title: "Last-Mile Open-Box Delivery Refusal & OTP Verification SOP",
+    sourceType: "SOP_DOC",
+    sourceRef: "SOP-LMD-03 §1.2",
+    category: "last_mile_open_box",
+    content:
+      "For PREPAID_OPEN_BOX or high-value electronics (> INR 3,000), riders must open the tamper-evident outer box in front of the customer BEFORE sharing or entering the open_box_otp. If the customer refuses inspection or rejects the item at the doorstep, NEVER hand over the parcel or share the OTP. Set delivery_status to REVERSE_PICKUP_SCHEDULED (or EXCEPTION_HOLD), log 'Open-Box Refusal Verified', and post an alert in #last-mile-dispatch.",
+    metadata: { department: "Last-Mile Ops", requiresConfirmation: true },
+  },
+  {
+    docId: "SOP-LMD-05-2.4",
+    title: "Doorstep COD-to-UPI Payment Failure & Official Link SOP",
+    sourceType: "SOP_DOC",
+    sourceRef: "SOP-LMD-05 §2.4",
+    category: "last_mile_payment",
+    content:
+      "When a COD customer has no cash or QR scan fails, riders MUST NEVER accept payments to their personal GPay/PhonePe/UPI ID. For orders up to INR 15,000, trigger resolve_delivery_exception with resend_upi_link=true and set delivery_status to UPI_LINK_SENT. Only hand over the parcel after the official OpsVoice payment link confirms paid; otherwise mark RESCHEDULED.",
+    metadata: { department: "Last-Mile Finance", maxCodInr: 15000 },
+  },
+  {
+    docId: "SOP-LMD-08-3.1",
+    title: "Doorstep Transit Damage Claim & Replacement Protocol",
+    sourceType: "SOP_DOC",
+    sourceRef: "SOP-LMD-08 §3.1",
+    category: "last_mile_damage",
+    content:
+      "If fragile goods or appliances arrive visibly crushed or broken during doorstep open-box verification, instruct the rider to capture 2 photos in the rider app, set delivery_status to REVERSE_PICKUP_SCHEDULED, and create a P2 DAMAGED_TRANSIT Jira ticket for hub packaging audit. Assure the customer of a free 24-hour replacement dispatch.",
+    metadata: { department: "Last-Mile Quality", priority: "P2" },
+  },
+  {
+    docId: "SLACK-LMD-104",
+    title: "Slack #last-mile-dispatch — Baner Zone Fake UPI Screenshot Warning",
+    sourceType: "SLACK_THREAD",
+    sourceRef: "#last-mile-dispatch (Deepak Kulkarni)",
+    category: "last_mile_payment",
+    content:
+      "Deepak Kulkarni (Pune Fleet Captain) posted: Alert to all Baner-Balewadi-04 riders—2 COD orders above INR 4,000 saw fake UPI payment confirmation screenshots today. Never accept personal transfers or screenshots; always trigger official UPI payment link resend via OpsVoice!",
+    metadata: { channel: "#last-mile-dispatch", zone: "Baner-Balewadi-04" },
+  },
+  {
+    docId: "JIRA-HIST-1029",
+    title: "Historical Jira OPS-1029 — Rider Personal UPI Reconciliation Loss",
+    sourceType: "JIRA_HISTORY",
+    sourceRef: "Jira OPS-1029 (Resolved)",
+    category: "last_mile_payment",
+    content:
+      "Past incident OPS-1029: A rider accepted COD money on a personal UPI ID during network outage, causing settlement mismatch and customer dispute. Policy SOP-LMD-05 §2.4 strictly prohibits personal UPI acceptance.",
+    metadata: { ticketKey: "OPS-1029", category: "last_mile_payment" },
+  },
 ];
 
 async function generateEmbedding(text: string): Promise<number[] | null> {
@@ -109,8 +159,38 @@ async function generateEmbedding(text: string): Promise<number[] | null> {
   return response.embeddings?.[0]?.values ?? null;
 }
 
-export async function seedDatabase(): Promise<void> {
+export async function seedDatabase(options?: { cleanReset?: boolean }): Promise<void> {
   await initializeSchema();
+
+  if (options?.cleanReset) {
+    // Clear dynamic demo data & shift notes while preserving users and active login sessions
+    await pool.query(
+      `TRUNCATE TABLE qc_logs, jira_tickets, slack_messages, audit_logs, conversation_messages, conversation_sessions RESTART IDENTITY CASCADE`
+    );
+    await pool.query(`DELETE FROM knowledge_chunks WHERE source_type = 'SHIFT_NOTE'`);
+  }
+
+  // Seed last-mile delivery exceptions (Option 2)
+  const deliveries = [
+    ["DLV-4091", "88501", "Suresh More", "Baner-Balewadi-04", "Siddharth Joshi", "Sony HT-S20R Soundbar", "electronics_audio", "PREPAID_OPEN_BOX", 12990, "OPEN_BOX_REFUSAL", "OUT_FOR_DELIVERY", "4829", null, "Customer questioning outer box seal at gate"],
+    ["DLV-4098", "88504", "Prakash Jadhav", "Baner-Balewadi-04", "Rutuja Deshpande", "boAt Wave + Rockerz Bundle", "electronics_audio", "COD", 4499, "UPI_COD_DISPUTE", "OUT_FOR_DELIVERY", null, null, "Customer has no cash; offering personal GPay"],
+    ["DLV-4105", "88509", "Ganesh Shinde", "Kothrud-Karve-02", "Ananya Gokhale", "Borosil Glassware Dinner Set (18pc)", "fragile_home", "PREPAID_OPEN_BOX", 3250, "TRANSIT_DAMAGE_CLAIM", "OUT_FOR_DELIVERY", "7310", null, "Outer carton corner crushed; rattling sound"],
+    ["DLV-4112", "88515", "Kiran Pawar", "Wakad-Hinjewadi-07", "Omkar Kulkarni", "LG 20L Grill Microwave", "home_appliance", "COD", 8790, "ADDRESS_RESCHEDULE", "OUT_FOR_DELIVERY", null, null, "Customer unavailable at office gate until 6 PM"],
+  ];
+
+  for (const d of deliveries) {
+    await pool.query(
+      `INSERT INTO last_mile_deliveries
+        (tracking_id, order_id, rider_name, route_zone, customer_name, product_name, category, payment_mode, amount_inr, exception_type, delivery_status, open_box_otp, upi_payment_link, rider_notes)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+       ON CONFLICT (tracking_id) DO UPDATE SET
+        delivery_status = EXCLUDED.delivery_status,
+        upi_payment_link = EXCLUDED.upi_payment_link,
+        rider_notes = EXCLUDED.rider_notes,
+        updated_at = NOW()`,
+      d
+    );
+  }
 
   // Seed inventory batches
   const batches = [
@@ -166,6 +246,7 @@ export async function seedDatabase(): Promise<void> {
       `INSERT INTO jira_tickets (ticket_key, summary, description, priority, category, status, order_id, seller_id, cited_sources)
        VALUES
        ('OPS-1018', 'Serial mismatch shrinkage on PixelMart audio returns', '7 open-box audio returns approved without inner serial check causing INR 42,000 shrinkage.', 'P1', 'VENDOR_FRAUD', 'RESOLVED', '88104', 'SLR-PIXELMART', '["SOP-FRD-02 §1.4"]'::jsonb),
+       ('OPS-1029', 'Rider personal UPI settlement dispute on COD order', 'Rider accepted personal UPI transfer violating SOP-LMD-05 §2.4; mandated official payment link only.', 'P2', 'QC_ESCALATION', 'RESOLVED', '88488', NULL, '["SOP-LMD-05 §2.4"]'::jsonb),
        ('OPS-1034', 'Sahyadri cold-chain seal integrity review', 'Elevated transit leakage reported across Pune-West hub cold-chain shipments.', 'P2', 'COLD_CHAIN_BREACH', 'IN_PROGRESS', '88390', 'SLR-SAHYADRI', '["SOP-COLD-07 §2.1"]'::jsonb)`
     );
   }
@@ -177,6 +258,7 @@ export async function seedDatabase(): Promise<void> {
       `INSERT INTO slack_messages (channel, sender, role, message, severity, order_id)
        VALUES
        ('#returns-fraud-alerts', 'Rohan Kulkarni', 'Pune FC Shift Lead', 'Heads up QC team: Seller PixelMart (SLR-PIXELMART) batch BATCH-PM-09 for Sony WF-C700N has 4 return cases with resealed adhesive and swapped inner earbuds. Verify inner charging case serial vs invoice!', 'critical', NULL),
+       ('#last-mile-dispatch', 'Deepak Kulkarni', 'Pune Fleet Captain', 'Alert to Baner-Balewadi-04 riders: 2 COD orders > INR 4,000 saw fake UPI payment confirmation screenshots today. Always trigger official OpsVoice UPI payment link resend!', 'warning', NULL),
        ('#pune-fc-floor', 'Sneha Joshi', 'Apparel QC Supervisor', 'Alert on MetroSport batch BATCH-MS-22 (Nike Dri-FIT Jacket): 6 units came with outer bag L and inner collar M. Check collar tag before restocking.', 'warning', NULL),
        ('#shift-handover', 'Mahesh Pawar', 'Night Shift Captain', 'Cold-chain bay C1 temp stabilized at 3.8C. Batch BATCH-SY-14 leakage count is climbing — monitor defect % closely.', 'info', NULL)`
     );

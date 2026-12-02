@@ -81,16 +81,14 @@ export function ThemeToggle() {
       type="button"
       onClick={handleToggle}
       aria-pressed={rendered === "dark"}
-      className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold transition hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
+      className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-slate-300 transition hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
     >
-      <span className="if-dark inline-flex items-center gap-1.5">
-        <Sun className="h-3.5 w-3.5 text-amber-400" aria-hidden="true" />
-        <span>Light</span>
+      <span className="if-dark inline-flex items-center justify-center">
+        <Sun className="h-4 w-4 text-amber-400" aria-hidden="true" />
         <span className="visually-hidden">Switch to light theme</span>
       </span>
-      <span className="if-light inline-flex items-center gap-1.5">
-        <Moon className="h-3.5 w-3.5 text-sky-600" aria-hidden="true" />
-        <span>Dark</span>
+      <span className="if-light inline-flex items-center justify-center">
+        <Moon className="h-4 w-4 text-sky-600" aria-hidden="true" />
         <span className="visually-hidden">Switch to dark theme</span>
       </span>
     </button>

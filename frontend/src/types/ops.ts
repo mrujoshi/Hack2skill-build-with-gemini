@@ -1,3 +1,23 @@
+export type OpsMode = "returns_qc" | "last_mile";
+
+export interface LastMileDelivery {
+  tracking_id: string;
+  order_id: string;
+  rider_name: string;
+  route_zone: string;
+  customer_name: string;
+  product_name: string;
+  category: string;
+  payment_mode: string;
+  amount_inr: number;
+  exception_type: string;
+  delivery_status: string;
+  open_box_otp: string | null;
+  upi_payment_link: string | null;
+  rider_notes: string;
+  updated_at: string;
+}
+
 export interface AuthUser {
   id: number;
   username: string;
@@ -137,6 +157,7 @@ export interface DashboardPayload {
       created_at: string;
     }>;
   };
+  deliveries: LastMileDelivery[];
   tickets: JiraTicket[];
   slack: SlackMessage[];
   knowledge: KnowledgeChunk[];

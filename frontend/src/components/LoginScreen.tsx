@@ -87,8 +87,8 @@ export function LoginScreen({ onLoginSuccess }: LoginScreenProps) {
   };
 
   return (
-    <div className="mx-auto flex min-h-screen max-w-xl flex-col justify-center gap-5 p-6">
-      <div className="flex justify-end">
+    <div className="relative mx-auto flex min-h-screen max-w-xl flex-col justify-center gap-5 p-6">
+      <div className="fixed top-4 right-4 z-10">
         <ThemeToggle />
       </div>
 
