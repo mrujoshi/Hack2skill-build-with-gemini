@@ -112,6 +112,10 @@ CREATE TABLE IF NOT EXISTS users (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+ALTER TABLE audit_logs ADD COLUMN IF NOT EXISTS user_id INTEGER REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE audit_logs ADD COLUMN IF NOT EXISTS auth_session_token TEXT;
+CREATE INDEX IF NOT EXISTS idx_audit_user_session ON audit_logs(user_id, auth_session_token);
+
 CREATE TABLE IF NOT EXISTS auth_sessions (
   token TEXT PRIMARY KEY,
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -156,5 +160,21 @@ CREATE TABLE IF NOT EXISTS last_mile_deliveries (
   open_box_otp TEXT,
   upi_payment_link TEXT,
   rider_notes TEXT DEFAULT '',
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS seller_catalog_submissions (
+  submission_id TEXT PRIMARY KEY,
+  seller_id TEXT NOT NULL,
+  seller_name TEXT NOT NULL,
+  field_rep_name TEXT NOT NULL,
+  sku_title TEXT NOT NULL,
+  category TEXT NOT NULL,
+  hsn_code TEXT NOT NULL,
+  gst_rate_pct INTEGER NOT NULL,
+  hazmat_flag BOOLEAN NOT NULL DEFAULT FALSE,
+  rejection_reason TEXT NOT NULL,
+  compliance_status TEXT NOT NULL DEFAULT 'BLOCKED_COMPLIANCE',
+  compliance_notes TEXT DEFAULT '',
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );

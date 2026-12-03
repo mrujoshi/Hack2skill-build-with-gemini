@@ -3,7 +3,7 @@ import swaggerUi from "swagger-ui-express";
 import { config, hasAiCredentials } from "../config.js";
 import { openApiSpec } from "../docs/openapi.js";
 import { seedDatabase } from "../db/seed.js";
-import { getTelemetrySummary } from "../services/auditService.js";
+import { getAdminAuditReport, getTelemetrySummary } from "../services/auditService.js";
 import {
   loginWithCredentials,
   resolveAuthSessionFromRequest,
@@ -24,6 +24,7 @@ import { listSlackMessages } from "../services/slackService.js";
 import { listJiraTickets } from "../services/ticketService.js";
 import { getWmsSnapshot } from "../services/wmsService.js";
 import { listDeliveriesSnapshot } from "../services/deliveryService.js";
+import { listCatalogSnapshot } from "../services/catalogService.js";
 
 interface AuthedRequest extends Request {
   auth?: AuthSessionContext;
@@ -132,19 +133,21 @@ apiRouter.get("/auth/me", async (req, res, next) => {
   }
 });
 
-apiRouter.get("/dashboard", requireAuth, async (_req, res, next) => {
+apiRouter.get("/dashboard", requireAuth, async (req: AuthedRequest, res, next) => {
   try {
-    const [wms, deliveries, tickets, slack, knowledge, telemetry] = await Promise.all([
+    const [wms, deliveries, catalog, tickets, slack, knowledge, telemetry] = await Promise.all([
       getWmsSnapshot(),
       listDeliveriesSnapshot(),
+      listCatalogSnapshot(),
       listJiraTickets(),
       listSlackMessages(),
       listKnowledgeChunks(),
-      getTelemetrySummary(),
+      getTelemetrySummary(req.auth!),
     ]);
     res.json({
       wms,
       deliveries,
+      catalog,
       tickets,
       slack,
       knowledge,
@@ -228,6 +231,19 @@ apiRouter.post("/knowledge/notes", requireAuth, async (req, res, next) => {
       author: author ? String(author) : undefined,
     });
     res.status(201).json({ note });
+  } catch (err) {
+    next(err);
+  }
+});
+
+apiRouter.get("/audit", requireAuth, async (req: AuthedRequest, res, next) => {
+  try {
+    if (req.auth!.user.role !== "admin") {
+      res.status(403).json({ error: "Admin access required for audit trail." });
+      return;
+    }
+    const report = await getAdminAuditReport();
+    res.json(report);
   } catch (err) {
     next(err);
   }

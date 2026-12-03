@@ -13,9 +13,9 @@ export function GroundingPanel({
   return (
     <section
       aria-labelledby="grounding-heading"
-      className="surface-card flex h-full flex-col gap-4 rounded-2xl p-4 shadow-sm"
+      className="surface-card flex h-full flex-col gap-2.5 rounded-xl p-3 shadow-sm"
     >
-      <div className="border-b border-slate-200 pb-3 dark:border-slate-800">
+      <div className="border-b border-slate-200 pb-2 dark:border-slate-800">
         <h2 id="grounding-heading" className="text-base font-bold">
           Enterprise Grounding &amp; Action Path
         </h2>

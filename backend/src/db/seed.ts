@@ -143,6 +143,46 @@ const KNOWLEDGE_SEEDS: KnowledgeSeed[] = [
       "Past incident OPS-1029: A rider accepted COD money on a personal UPI ID during network outage, causing settlement mismatch and customer dispute. Policy SOP-LMD-05 §2.4 strictly prohibits personal UPI acceptance.",
     metadata: { ticketKey: "OPS-1029", category: "last_mile_payment" },
   },
+  {
+    docId: "SOP-CAT-01-2.3",
+    title: "Footwear & Leather Goods HSN Code & GST Classification SOP",
+    sourceType: "SOP_DOC",
+    sourceRef: "SOP-CAT-01 §2.3",
+    category: "catalog_footwear",
+    content:
+      "Genuine leather footwear (including Kolhapuri leather chappals) valued above INR 1,000 must be listed under HSN 6403 (12% GST). HSN 6402 is strictly for rubber or plastic footwear and triggers automatic catalog block HSN_MISMATCH. Field reps on site may update hsn_code to 6403 and set compliance_status to FAST_TRACK_REVIEW only after verifying the seller's GST invoice and leather sole stamp.",
+    metadata: { department: "Catalog Compliance", hsnExpected: "6403" },
+  },
+  {
+    docId: "SOP-CAT-04-3.1",
+    title: "Lithium-Ion Battery Hazmat Flag & BIS CRS Registration SOP",
+    sourceType: "SOP_DOC",
+    sourceRef: "SOP-CAT-04 §3.1",
+    category: "catalog_electronics",
+    content:
+      "Powerbanks and Li-ion battery electronics require hazmat_flag=true, UN3481 Wh labeling (<100Wh), and a valid BIS CRS registration number before going live. Submissions blocked under HAZMAT_MISSING without a verified BIS number MUST NOT be moved to FAST_TRACK_REVIEW; keep BLOCKED_COMPLIANCE and raise a P2 QC_ESCALATION Jira ticket only if the seller requests hub hazmat re-labeling.",
+    metadata: { department: "Hazmat & Catalog Safety", requiresBis: true },
+  },
+  {
+    docId: "SOP-CAT-06-1.8",
+    title: "Food, Honey & Ayurveda FSSAI License & Shelf-Life SOP",
+    sourceType: "SOP_DOC",
+    sourceRef: "SOP-CAT-06 §1.8",
+    category: "catalog_consumables",
+    content:
+      "All edible items, honey, dairy, and Ayurvedic consumables require a valid 14-digit FSSAI license number printed on the pack plus a clear nutrition/expiry panel with at least 75% remaining shelf-life at inbound. Missing FSSAI keeps compliance_status at BLOCKED_COMPLIANCE until seller uploads updated packaging photos.",
+    metadata: { department: "Food & FSSAI Compliance" },
+  },
+  {
+    docId: "SLACK-CAT-205",
+    title: "Slack #seller-onboarding-west — Kolhapuri Footwear HSN 6402 vs 6403 Alert",
+    sourceType: "SLACK_THREAD",
+    sourceRef: "#seller-onboarding-west (Kavita Patwardhan)",
+    category: "catalog_footwear",
+    content:
+      "Kavita Patwardhan (Catalog Ops Lead) posted: Heads up field reps—9 Kolhapuri footwear SKUs from SLR-KOLHAPUR were auto-blocked this week because sellers picked HSN 6402 instead of 6403. Verify genuine leather stamp on invoice, fix HSN to 6403 via OpsVoice, and move to FAST_TRACK_REVIEW!",
+    metadata: { channel: "#seller-onboarding-west", sellerId: "SLR-KOLHAPUR" },
+  },
 ];
 
 async function generateEmbedding(text: string): Promise<number[] | null> {
@@ -189,6 +229,34 @@ export async function seedDatabase(options?: { cleanReset?: boolean }): Promise<
         rider_notes = EXCLUDED.rider_notes,
         updated_at = NOW()`,
       d
+    );
+  }
+
+  // Seed MSME seller onboarding & catalog compliance submissions (Option 3)
+  const catalogItems = [
+    ["CAT-701", "SLR-KOLHAPUR", "Mahalaxmi Leather Craft", "Snehal Deshmukh", "Kolhapuri Handcrafted Leather Chappal (Men, Tan)", "footwear_leather", "6402", 12, false, "HSN_MISMATCH: Declared HSN 6402 (rubber/plastic) on genuine leather footwear > INR 1,000", "BLOCKED_COMPLIANCE", "Seller at Kolhapur workshop with GST invoice"],
+    ["CAT-702", "SLR-NASHIK", "Godavari Electronics", "Pranav Kulkarni", "VoltMax 10000mAh Li-Ion Fast Powerbank", "electronics_battery", "8507", 18, false, "HAZMAT_MISSING: Li-ion SKU missing hazmat_flag & BIS CRS ID", "BLOCKED_COMPLIANCE", "Seller does not have BIS R-number handy yet"],
+    ["CAT-703", "SLR-PUNEHERB", "Mulshi Naturals Co-op", "Snehal Deshmukh", "Organic Forest Honey & Ashwagandha Pack (500g)", "ayurveda_consumables", "0409", 5, false, "FSSAI_MISSING: Label photo missing 14-digit FSSAI license & expiry batch", "BLOCKED_COMPLIANCE", "Awaiting updated jar label photo"],
+    ["CAT-704", "SLR-NASHIK", "Yeola Weavers Guild", "Pranav Kulkarni", "Handloom Paithani Silk Dupatta (Magenta)", "apparel_handloom", "5007", 5, false, "IMAGE_SPEC: White background studio check pending; HSN verified", "BLOCKED_COMPLIANCE", "Needs re-shoot on pure white backdrop"],
+    ["CAT-705", "SLR-SATARA", "Sahyadri Spice Co-op", "Snehal Deshmukh", "Satara Turmeric Curcumin Powder (1kg)", "ayurveda_consumables", "0910", 5, false, "FSSAI_CHECK: New FSSAI 11524036000412 uploaded; awaiting QA sign-off", "METADATA_UPDATED_PENDING_REVIEW", "14-digit FSSAI & 85% shelf-life photo attached"],
+    ["CAT-706", "SLR-KOLHAPUR", "Mahalaxmi Leather Craft", "Snehal Deshmukh", "Kolhapuri Women Jari Leather Sandal (Maroon)", "footwear_leather", "6403", 12, false, "HSN_CORRECTED: Fixed from 6402 to 6403 after leather sole check", "FAST_TRACK_REVIEW", "GST invoice verified on site; fast-tracked"],
+    ["CAT-707", "SLR-PUNEHERB", "Mulshi Naturals Co-op", "Pranav Kulkarni", "Pune Hand-Roasted Filter Coffee (500g)", "fmcg_food", "0901", 5, false, "ALL_CHECKS_PASSED: FSSAI, HSN 0901 & shelf-life 92% verified", "APPROVED_LIVE", "Listed and live for West region delivery"],
+    ["CAT-708", "SLR-NASHIK", "Godavari Electronics", "Pranav Kulkarni", "VoltMax GaN 65W USB-C Wall Adapter", "electronics_adapter", "8504", 18, false, "BIS_VERIFIED: CRS R-41098211 validated; non-battery adapter", "APPROVED_LIVE", "BIS CRS ID verified; catalog approved live"],
+  ];
+
+  for (const c of catalogItems) {
+    await pool.query(
+      `INSERT INTO seller_catalog_submissions
+        (submission_id, seller_id, seller_name, field_rep_name, sku_title, category, hsn_code, gst_rate_pct, hazmat_flag, rejection_reason, compliance_status, compliance_notes)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+       ON CONFLICT (submission_id) DO UPDATE SET
+        hsn_code = EXCLUDED.hsn_code,
+        gst_rate_pct = EXCLUDED.gst_rate_pct,
+        hazmat_flag = EXCLUDED.hazmat_flag,
+        compliance_status = EXCLUDED.compliance_status,
+        compliance_notes = EXCLUDED.compliance_notes,
+        updated_at = NOW()`,
+      c
     );
   }
 
@@ -259,6 +327,7 @@ export async function seedDatabase(options?: { cleanReset?: boolean }): Promise<
        VALUES
        ('#returns-fraud-alerts', 'Rohan Kulkarni', 'Pune FC Shift Lead', 'Heads up QC team: Seller PixelMart (SLR-PIXELMART) batch BATCH-PM-09 for Sony WF-C700N has 4 return cases with resealed adhesive and swapped inner earbuds. Verify inner charging case serial vs invoice!', 'critical', NULL),
        ('#last-mile-dispatch', 'Deepak Kulkarni', 'Pune Fleet Captain', 'Alert to Baner-Balewadi-04 riders: 2 COD orders > INR 4,000 saw fake UPI payment confirmation screenshots today. Always trigger official OpsVoice UPI payment link resend!', 'warning', NULL),
+       ('#seller-onboarding-west', 'Kavita Patwardhan', 'Catalog Ops Lead', '9 Kolhapuri footwear SKUs from SLR-KOLHAPUR got blocked for HSN 6402 vs 6403. Field reps: verify leather sole stamp & update HSN to 6403 for fast-track!', 'info', NULL),
        ('#pune-fc-floor', 'Sneha Joshi', 'Apparel QC Supervisor', 'Alert on MetroSport batch BATCH-MS-22 (Nike Dri-FIT Jacket): 6 units came with outer bag L and inner collar M. Check collar tag before restocking.', 'warning', NULL),
        ('#shift-handover', 'Mahesh Pawar', 'Night Shift Captain', 'Cold-chain bay C1 temp stabilized at 3.8C. Batch BATCH-SY-14 leakage count is climbing — monitor defect % closely.', 'info', NULL)`
     );

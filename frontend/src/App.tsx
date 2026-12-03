@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { PcmAudioEngine } from "./audio/pcmAudioEngine";
+import { AdminAuditView } from "./components/AdminAuditView";
+import { AdminChatsView } from "./components/AdminChatsView";
+import { AdminSidebar, type AdminView } from "./components/AdminSidebar";
 import { EnterpriseSystemsPanel } from "./components/EnterpriseSystemsPanel";
 import { GroundingPanel } from "./components/GroundingPanel";
 import { HeaderTelemetry } from "./components/HeaderTelemetry";
@@ -10,6 +13,8 @@ import type {
   CitationItem,
   ConversationSummary,
   DashboardPayload,
+  OpsMode,
+  PendingConfirmationAction,
   ToolActivity,
   TranscriptMessage,
 } from "./types/ops";
@@ -32,6 +37,9 @@ function nowTimeLabel(): string {
 export function App() {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [authChecked, setAuthChecked] = useState(false);
+  const [mode, setMode] = useState<OpsMode>("returns_qc");
+  const [adminView, setAdminView] = useState<AdminView>("live");
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
 
   const [health, setHealth] = useState<HealthResponse>({
     ok: true,
@@ -52,6 +60,9 @@ export function App() {
   const [transcript, setTranscript] = useState<TranscriptMessage[]>([]);
   const [citations, setCitations] = useState<CitationItem[]>([]);
   const [toolActivities, setToolActivities] = useState<ToolActivity[]>([]);
+  const [pendingConfirmations, setPendingConfirmations] = useState<
+    PendingConfirmationAction[]
+  >([]);
 
   const wsRef = useRef<WebSocket | null>(null);
   const audioRef = useRef<PcmAudioEngine | null>(null);
@@ -166,6 +177,7 @@ export function App() {
     setConnected(false);
     setConnecting(false);
     setMicLevel(0);
+    setPendingConfirmations([]);
     currentTurnRoleRef.current = null;
     fetchConversations();
   }, [fetchConversations]);
@@ -219,6 +231,10 @@ export function App() {
           citations?: CitationItem[];
           actionSummary?: string;
           error?: string;
+          actions?: PendingConfirmationAction[];
+          remainingActions?: PendingConfirmationAction[];
+          approved?: boolean;
+          reason?: string;
         };
 
         switch (msg.type) {
@@ -302,6 +318,21 @@ export function App() {
             fetchDashboard();
             break;
 
+          case "confirmation_required":
+            setPendingConfirmations(msg.actions || []);
+            break;
+
+          case "confirmation_resolved":
+            setPendingConfirmations(msg.remainingActions || []);
+            if (msg.approved === false) {
+              appendTranscriptChunk(
+                "system",
+                `Read-Back Gate blocked action: ${msg.reason || "Cancelled by operator"}.`
+              );
+            }
+            fetchDashboard();
+            break;
+
           case "error":
             setErrorMessage(msg.message || "Gemini Live error");
             setConnecting(false);
@@ -370,6 +401,21 @@ export function App() {
     wsRef.current.send(JSON.stringify({ type: "text", text }));
   };
 
+  const handleConfirmPendingActions = () => {
+    if (wsRef.current?.readyState !== WebSocket.OPEN) return;
+    wsRef.current.send(JSON.stringify({ type: "confirm_pending_actions" }));
+  };
+
+  const handleRejectPendingActions = () => {
+    if (wsRef.current?.readyState !== WebSocket.OPEN) return;
+    wsRef.current.send(
+      JSON.stringify({
+        type: "reject_pending_actions",
+        reason: "Operator clicked Cancel in Read-Back Safety Gate",
+      })
+    );
+  };
+
   const handleResetDemo = async () => {
     setResetting(true);
     try {
@@ -398,11 +444,13 @@ export function App() {
       // ignore
     }
     setUser(null);
+    setAdminView("live");
     setDashboard(null);
     setConversations([]);
     setTranscript([]);
     setCitations([]);
     setToolActivities([]);
+    setPendingConfirmations([]);
     setErrorMessage(null);
     setLastLatencyMs(null);
   };
@@ -423,6 +471,7 @@ export function App() {
           setCitations([]);
           setToolActivities([]);
           setErrorMessage(null);
+          setAdminView("live");
           setUser(loggedInUser);
         }}
       />
@@ -430,7 +479,7 @@ export function App() {
   }
 
   return (
-    <div className="mx-auto flex min-h-screen max-w-[1600px] flex-col gap-4 p-4">
+    <div className="flex min-h-screen w-full flex-col gap-2.5 p-2.5 lg:h-screen lg:overflow-hidden">
       <a
         href="#main-workspace"
         className="skip-link visually-hidden rounded-lg bg-sky-600 px-3 py-2 text-xs font-bold text-white"
@@ -440,6 +489,8 @@ export function App() {
 
       <HeaderTelemetry
         user={user}
+        mode={mode}
+        onModeChange={setMode}
         connected={connected}
         providerLabel={health.provider}
         modelLabel={health.model}
@@ -451,41 +502,62 @@ export function App() {
         resetting={resetting}
       />
 
-      <main
-        id="main-workspace"
-        tabIndex={-1}
-        className="grid min-h-0 flex-1 grid-cols-1 gap-4 lg:grid-cols-12"
-      >
-        <div className="lg:col-span-5">
-          <VoiceCopilotPanel
-            connected={connected}
-            connecting={connecting}
-            muted={muted}
-            micLevel={micLevel}
-            noiseLevel={noiseLevel}
-            transcript={transcript}
-            errorMessage={errorMessage}
-            onConnect={handleConnect}
-            onDisconnect={handleDisconnect}
-            onToggleMute={handleToggleMute}
-            onInterrupt={handleInterrupt}
-            onNoiseLevelChange={handleNoiseLevelChange}
-            onSendText={handleSendText}
+      <div className="flex min-h-0 flex-1 flex-col gap-2.5 lg:flex-row">
+        {user.role === "admin" && (
+          <AdminSidebar
+            activeView={adminView}
+            onSelectView={setAdminView}
+            collapsed={sidebarCollapsed}
+            onToggleCollapse={() => setSidebarCollapsed((prev) => !prev)}
+            chatsCount={conversations.length}
+            auditCount={dashboard?.telemetry?.recentEvents?.length ?? 0}
           />
-        </div>
+        )}
 
-        <div className="lg:col-span-3">
-          <GroundingPanel citations={citations} toolActivities={toolActivities} />
-        </div>
+        <main
+          id="main-workspace"
+          tabIndex={-1}
+          className="min-h-0 flex-1"
+        >
+          {user.role === "admin" && adminView === "chats" ? (
+            <AdminChatsView conversations={conversations} />
+          ) : user.role === "admin" && adminView === "audit" ? (
+            <AdminAuditView telemetry={dashboard?.telemetry ?? null} />
+          ) : (
+            <div className="grid h-full min-h-0 grid-cols-1 gap-2.5 lg:grid-cols-12 lg:grid-rows-[minmax(0,1fr)]">
+              <div className="min-h-0 lg:col-span-4">
+                <VoiceCopilotPanel
+                  mode={mode}
+                  connected={connected}
+                  connecting={connecting}
+                  muted={muted}
+                  micLevel={micLevel}
+                  noiseLevel={noiseLevel}
+                  transcript={transcript}
+                  pendingConfirmations={pendingConfirmations}
+                  errorMessage={errorMessage}
+                  onConnect={handleConnect}
+                  onDisconnect={handleDisconnect}
+                  onToggleMute={handleToggleMute}
+                  onInterrupt={handleInterrupt}
+                  onNoiseLevelChange={handleNoiseLevelChange}
+                  onSendText={handleSendText}
+                  onConfirmPendingActions={handleConfirmPendingActions}
+                  onRejectPendingActions={handleRejectPendingActions}
+                />
+              </div>
 
-        <div className="lg:col-span-4">
-          <EnterpriseSystemsPanel
-            user={user}
-            dashboard={dashboard}
-            conversations={conversations}
-          />
-        </div>
-      </main>
+              <div className="min-h-0 lg:col-span-3">
+                <GroundingPanel citations={citations} toolActivities={toolActivities} />
+              </div>
+
+              <div className="min-h-0 lg:col-span-5">
+                <EnterpriseSystemsPanel mode={mode} dashboard={dashboard} />
+              </div>
+            </div>
+          )}
+        </main>
+      </div>
     </div>
   );
 }

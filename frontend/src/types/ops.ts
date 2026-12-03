@@ -1,4 +1,20 @@
-export type OpsMode = "returns_qc" | "last_mile";
+export type OpsMode = "returns_qc" | "last_mile" | "seller_catalog";
+
+export interface CatalogSubmission {
+  submission_id: string;
+  seller_id: string;
+  seller_name: string;
+  field_rep_name: string;
+  sku_title: string;
+  category: string;
+  hsn_code: string;
+  gst_rate_pct: number;
+  hazmat_flag: boolean;
+  rejection_reason: string;
+  compliance_status: string;
+  compliance_notes: string;
+  updated_at: string;
+}
 
 export interface LastMileDelivery {
   tracking_id: string;
@@ -132,7 +148,23 @@ export interface AuditEvent {
   event_type: string;
   summary: string;
   latency_ms: number | null;
+  username?: string | null;
+  display_name?: string | null;
+  user_role?: string | null;
   created_at: string;
+}
+
+export interface OperatorMetricBreakdown {
+  id: number;
+  username: string;
+  display_name: string;
+  role: "admin" | "operator";
+  voice_turns: number;
+  avg_latency_ms: number | null;
+  actions_executed: number;
+  notes_captured: number;
+  estimated_minutes_saved: number;
+  est_cost_per_query_inr: string;
 }
 
 export interface TelemetrySummary {
@@ -142,6 +174,7 @@ export interface TelemetrySummary {
   notesCaptured: number;
   estimatedMinutesSaved: number;
   estCostPerQueryInr: string;
+  operatorBreakdown?: OperatorMetricBreakdown[];
   recentEvents: AuditEvent[];
 }
 
@@ -158,6 +191,7 @@ export interface DashboardPayload {
     }>;
   };
   deliveries: LastMileDelivery[];
+  catalog: CatalogSubmission[];
   tickets: JiraTicket[];
   slack: SlackMessage[];
   knowledge: KnowledgeChunk[];
@@ -178,4 +212,12 @@ export interface ToolActivity {
   summary?: string;
   args?: Record<string, unknown>;
   timestamp: string;
+}
+
+export interface PendingConfirmationAction {
+  id: string;
+  toolName: string;
+  args: Record<string, unknown>;
+  summary: string;
+  proposedAt: number;
 }
